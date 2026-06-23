@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedTrack — Prednisona</title>
+
+  <!-- PWA -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MedTrack" />
+  <meta name="theme-color" content="#0D1B2A" />
+
+  <!-- Bootstrap 5 -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
+  <!-- Bootstrap Icons -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+  <!-- Vue 3 -->
+  <script src="https://cdn.jsdelivr.net/npm/vue@3.4.21/dist/vue.global.prod.js"></script>
+
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <div id="app">
+
+    <!-- ══════════════════════════════════════════
+       SETUP SCREEN
+  ══════════════════════════════════════════ -->
+    <div v-if="!startDate" class="setup-screen">
+      <div class="setup-card">
+        <div class="setup-icon">💊</div>
+        <div class="setup-title">MedTrack</div>
+        <p class="setup-sub">
+          Controle inteligente do seu tratamento com <strong>Prednisona 20mg</strong>.
+          Informe a data de início e acompanhe todo o cronograma automaticamente.
+        </p>
+
+        <div class="schedule-preview">
+          <div class="schedule-preview-item" v-for="ph in phases" :key="ph.label">
+            <span class="phase-name">{{ ph.label }}</span>
+            <span class="dose-val">{{ ph.dose }}mg · {{ ph.days }}d</span>
+          </div>
+        </div>
+
+        <label class="form-label-m">Data de início do tratamento</label>
+        <input type="date" class="input-m mb-4" v-model="inputDate" />
+
+        <button class="btn-primary-m" @click="initTreatment" :disabled="!inputDate">
+          <i class="bi bi-play-circle me-2"></i>Iniciar Tratamento
+        </button>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════
+       MAIN APP
+  ══════════════════════════════════════════ -->
+    <div v-else>
+      <!-- TOP BAR -->
+      <div class="top-bar">
+        <div class="top-bar-inner">
+          <div class="top-bar-icon">💊</div>
+          <div>
+            <div class="top-bar-title">MedTrack</div>
+            <div class="top-bar-sub">Prednisona 20mg · Início: {{ fmtDate(startDate) }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGES -->
+      <div class="app-wrap">
+        <transition name="page" mode="out-in">
+
+          <!-- ────────────────────────
+             DASHBOARD
+        ──────────────────────── -->
+          <div v-if="tab==='dash'" key="dash">
+
+            <!-- ALERT STRIP -->
+            <!-- Before treatment starts -->
+            <div v-if="treatmentNotStarted" class="alert-strip"
+              style="background:rgba(91,155,213,0.12);color:var(--blue);border:1px solid rgba(91,155,213,0.25)">
+              <i class="bi-hourglass-split"></i>
+              <span>Tratamento começa em {{ daysUntilStart }} dia{{ daysUntilStart !== 1 ? 's' : '' }}, em {{
+                fmtDate(startDate) }}.</span>
+            </div>
+            <!-- Treatment finished -->
+            <div v-else-if="allDone" class="alert-strip green">
+              <i class="bi-trophy-fill"></i>
+              <span>Tratamento concluído! Parabéns pela dedicação.</span>
+            </div>
+            <!-- Active: taken -->
+            <div v-else-if="todayTaken" class="alert-strip green">
+              <i class="bi-check-circle-fill"></i>
+              <span>Dose de hoje registrada às {{ todayTime }}.</span>
+            </div>
+            <!-- Active: not taken -->
+            <div v-else class="alert-strip amber">
+              <i class="bi-exclamation-circle-fill"></i>
+              <span>Você ainda não registrou a dose de hoje.</span>
+            </div>
+
+            <!-- HERO CARD -->
+            <div class="hero-card">
+              <div class="hero-top">
+                <div class="hero-left">
+                  <div class="hero-day-label">{{ treatmentNotStarted ? 'Começa em' : 'Progresso' }}</div>
+                  <div v-if="treatmentNotStarted">
+                    <span class="hero-day-num" style="font-size:2.2rem">{{ daysUntilStart }}</span>
+                    <span class="hero-day-total"> dia{{ daysUntilStart !== 1 ? 's' : '' }}</span>
+                  </div>
+                  <div v-else>
+                    <span class="hero-day-num">{{ currentDayNum }}</span>
+                    <span class="hero-day-total"> / {{ totalDays }}</span>
+                  </div>
+                  <div class="hero-dose">
+                    <div class="hero-dose-val">{{ activeDose }}mg</div>
+                    <div class="hero-dose-label">{{ treatmentNotStarted ? 'Dose inicial' : 'Dose de hoje' }}</div>
+                  </div>
+                </div>
+
+                <!-- Ring Progress -->
+                <div class="ring-wrap">
+                  <svg class="ring-svg" viewBox="0 0 90 90">
+                    <circle class="ring-track" cx="45" cy="45" r="38" />
+                    <circle class="ring-fill" cx="45" cy="45" r="38" :stroke="ringColor" :stroke-dasharray="ringCirc"
+                      :stroke-dashoffset="ringOffset" />
+                  </svg>
+                  <div class="ring-center">
+                    <span class="ring-pct">{{ progressPct }}%</span>
+                    <span class="ring-lbl">concluído</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Pills row -->
+              <div class="hero-pills-row">
+                <div class="pill-badge">
+                  <i class="bi bi-capsule"></i>
+                  <span>{{ activePills }} comp.</span>
+                </div>
+                <div class="pill-badge">
+                  <i class="bi bi-layers"></i>
+                  <span>{{ activePhase }}</span>
+                </div>
+                <div class="pill-badge">
+                  <i class="bi bi-calendar-check"></i>
+                  <span>Fim: {{ fmtDate(endDate) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- TIMELINE -->
+            <div class="section-title">Linha do Tempo</div>
+            <div class="card-m">
+              <div class="timeline-wrap">
+                <div class="tl-step" v-for="(ph, i) in phases" :key="i">
+                  <div class="tl-dot" :class="timelineDotClass(i)"></div>
+                  <div class="tl-dose" :style="{ color: timelineColor(i) }">{{ ph.dose }}mg</div>
+                  <div class="tl-label">{{ ph.days }}d</div>
+                </div>
+                <div class="tl-step">
+                  <div class="tl-dot" :class="allDone ? 'done' : ''"></div>
+                  <div class="tl-dose" style="color: var(--green)">✓</div>
+                  <div class="tl-label">Fim</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- MARK TODAY BUTTON -->
+            <div v-if="todaySchedule && !todayTaken && !treatmentNotStarted && !allDone"
+              style="padding: 0 1rem; margin-top: 1rem;">
+              <button class="btn-primary-m" @click="markToday">
+                <i class="bi bi-check-lg me-2"></i>Registrar dose de hoje ({{ todaySchedule.dose }}mg)
+              </button>
+            </div>
+
+            <!-- STATS GRID -->
+            <div class="section-title" style="margin-top:0.75rem">Estatísticas</div>
+            <div class="stats-grid">
+              <div class="stat-card">
+                <div class="stat-val green-val">{{ daysDone }}</div>
+                <div class="stat-label">Dias concluídos</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-val blue-val">{{ daysLeft }}</div>
+                <div class="stat-label">Dias restantes</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-val amber-val">{{ adherencePct }}%</div>
+                <div class="stat-label">Adesão</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-val red-val">{{ missedCount }}</div>
+                <div class="stat-label">Doses perdidas</div>
+              </div>
+            </div>
+
+            <!-- PROGRESS BARS -->
+            <div class="prog-bar-wrap" style="margin-top:1rem">
+              <div class="prog-label">
+                <span>Progresso geral</span>
+                <span>{{ progressPct }}%</span>
+              </div>
+              <div class="prog-track">
+                <div class="prog-fill"
+                  :style="{ width: progressPct+'%', background: 'linear-gradient(90deg, var(--blue), var(--green))' }">
+                </div>
+              </div>
+            </div>
+            <div class="prog-bar-wrap">
+              <div class="prog-label">
+                <span>Adesão ao tratamento</span>
+                <span>{{ adherencePct }}%</span>
+              </div>
+              <div class="prog-track">
+                <div class="prog-fill"
+                  :style="{ width: adherencePct+'%', background: adherencePct >= 80 ? 'var(--green)' : adherencePct >= 50 ? 'var(--amber)' : 'var(--red)' }">
+                </div>
+              </div>
+            </div>
+
+            <!-- RESET -->
+            <div style="padding: 1.5rem 1rem 0">
+              <button class="btn-outline-m" @click="confirmReset">
+                <i class="bi bi-arrow-counterclockwise me-2"></i>Redefinir tratamento
+              </button>
+            </div>
+          </div>
+
+          <!-- ────────────────────────
+             CALENDÁRIO
+        ──────────────────────── -->
+          <div v-else-if="tab==='cal'" key="cal">
+            <div class="section-title">Calendário de Medicação</div>
+
+            <!-- Filter buttons -->
+            <div style="padding: 0.5rem 1rem 0; display:flex; gap:0.5rem; flex-wrap:wrap;">
+              <button v-for="f in ['Todos','Pendente','Tomado','Perdido']" :key="f" @click="calFilter=f" :style="{
+                background: calFilter===f ? 'var(--blue)' : 'var(--navy-line)',
+                color: calFilter===f ? '#fff' : 'var(--text-muted)',
+                border:'none', borderRadius:'8px', padding:'0.3rem 0.75rem',
+                fontSize:'0.72rem', fontWeight:'700', cursor:'pointer'
+              }">
+                {{ f }}
+              </button>
+            </div>
+
+            <div v-for="day in filteredCalendar" :key="day.dayNum" class="cal-day" :class="calDayClass(day)">
+              <div class="cal-num" :class="calNumClass(day)">{{ day.dayNum }}</div>
+              <div class="cal-info">
+                <div class="cal-date">{{ fmtDate(day.date) }}</div>
+                <div class="cal-detail">{{ day.phase }} · {{ day.dose }}mg · {{ day.pills }} comp.</div>
+                <div v-if="day.takenAt" style="color: var(--green); font-size: 0.65rem; margin-top:2px;">
+                  ✔ Tomado às {{ day.takenAt }}
+                </div>
+              </div>
+              <div class="cal-action">
+                <span v-if="day.takenAt" class="status-chip chip-done">Tomado</span>
+                <span v-else-if="dayStatus(day)==='today'" class="status-chip chip-today">Hoje</span>
+                <span v-else-if="dayStatus(day)==='missed'" class="status-chip chip-missed">Perdido</span>
+                <span v-else-if="dayStatus(day)==='future'" class="status-chip chip-future">Pendente</span>
+                <button v-if="!day.takenAt && dayStatus(day)!=='future'" class="btn-mark ms-1"
+                  @click="markDay(day.dayNum)">Marcar</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ────────────────────────
+             HISTÓRICO
+        ──────────────────────── -->
+          <div v-else-if="tab==='hist'" key="hist">
+            <div class="section-title">Histórico de Doses</div>
+
+            <div v-if="takenHistory.length === 0" class="empty-state">
+              <div><i class="bi bi-clipboard2-x"></i></div>
+              <div style="margin-top:1rem; font-weight:700;">Nenhuma dose registrada ainda</div>
+              <div style="font-size:0.8rem; margin-top:0.5rem;">Registre doses pelo Dashboard ou Calendário</div>
+            </div>
+
+            <div v-else class="card-m">
+              <div class="hist-row" v-for="h in takenHistory" :key="h.dayNum">
+                <div class="hist-dot"></div>
+                <div>
+                  <div class="hist-date">Dia {{ h.dayNum }} — {{ fmtDate(h.date) }}</div>
+                  <div class="hist-time">{{ h.phase }}</div>
+                </div>
+                <div style="text-align:right">
+                  <div class="hist-dose">{{ h.dose }}mg</div>
+                  <div style="font-size:0.65rem; color:var(--text-muted)">{{ h.takenAt }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- EXPORT -->
+            <div v-if="takenHistory.length > 0" style="padding: 1rem 1rem 0">
+              <button class="btn-primary-m" @click="exportJson">
+                <i class="bi bi-download me-2"></i>Exportar histórico (JSON)
+              </button>
+            </div>
+          </div>
+
+          <!-- ────────────────────────
+             CONFIGURAÇÕES / NOTIFICAÇÕES
+        ──────────────────────── -->
+          <div v-else-if="tab==='cfg'" key="cfg">
+            <div class="section-title">Lembretes de Dose</div>
+
+            <!-- Status card -->
+            <div class="card-m">
+              <div class="cfg-row">
+                <div>
+                  <div class="cfg-label">Notificações diárias</div>
+                  <div class="cfg-sub">Receba um aviso no horário escolhido</div>
+                </div>
+                <div class="toggle-wrap" @click="toggleNotif">
+                  <div class="toggle-track" :class="{on: notifEnabled}">
+                    <div class="toggle-thumb"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Horário -->
+              <div v-if="notifEnabled" class="cfg-time-row">
+                <label class="form-label-m" style="margin-bottom:0.5rem">Horário do lembrete</label>
+                <input type="time" class="input-m" v-model="notifTime" @change="saveNotifSettings" />
+              </div>
+
+              <!-- Permissão -->
+              <div v-if="notifPermission === 'denied'" class="notif-warn">
+                <i class="bi bi-exclamation-triangle-fill"></i>
+                Notificações bloqueadas. Libere nas configurações do navegador.
+              </div>
+              <div v-else-if="notifPermission === 'granted' && notifEnabled" class="notif-ok">
+                <i class="bi bi-check-circle-fill"></i>
+                Permissão concedida. Lembrete ativo às {{ notifTime }}.
+              </div>
+            </div>
+
+            <!-- PWA install hint -->
+            <div class="card-m" style="margin-top:0.75rem">
+              <div class="cfg-label" style="margin-bottom:0.4rem">
+                <i class="bi bi-phone me-1" style="color:var(--blue)"></i>Instalar como app
+              </div>
+              <div class="cfg-sub" style="line-height:1.6">
+                Para receber notificações com a tela bloqueada, instale o MedTrack na tela inicial:<br>
+                <span style="color:var(--text)">• Android/Chrome:</span> menu <em>⋮ → Adicionar à tela inicial</em><br>
+                <span style="color:var(--text)">• iOS/Safari:</span> botão <em>Compartilhar → Adicionar à Tela de Início</em><br>
+                <span style="color:var(--text)">• Desktop:</span> ícone 🖥️ na barra de endereço
+              </div>
+            </div>
+
+            <!-- Test button -->
+            <div style="padding: 1rem 1rem 0">
+              <button class="btn-primary-m" @click="testNotif" :disabled="notifPermission !== 'granted'">
+                <i class="bi bi-bell me-2"></i>Testar notificação agora
+              </button>
+            </div>
+
+            <div style="padding: 0.75rem 1rem 0" v-if="notifPermission !== 'granted'">
+              <button class="btn-outline-m" @click="requestPermission">
+                <i class="bi bi-shield-check me-2"></i>Solicitar permissão
+              </button>
+            </div>
+          </div>
+
+        </transition>
+      </div>
+
+      <!-- BOTTOM NAV -->
+      <div class="bottom-nav">
+        <div class="nav-item" :class="{active: tab==='dash'}" @click="tab='dash'">
+          <i class="bi bi-house-fill"></i>
+          Dashboard
+        </div>
+        <div class="nav-item" :class="{active: tab==='cal'}" @click="tab='cal'">
+          <i class="bi bi-calendar3"></i>
+          Calendário
+        </div>
+        <div class="nav-item" :class="{active: tab==='hist'}" @click="tab='hist'">
+          <i class="bi bi-clock-history"></i>
+          Histórico
+        </div>
+        <div class="nav-item" :class="{active: tab==='cfg'}" @click="tab='cfg'">
+          <i class="bi bi-bell-fill"></i>
+          Avisos
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Bootstrap JS (minimal) -->
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+  <script src="script.js"></script>
+</body>
+
+</html>
